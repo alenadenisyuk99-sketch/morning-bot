@@ -20,23 +20,23 @@ def fetch_channel_fresh(ch, since_hours=24):
         with urllib.request.urlopen(req, timeout=15) as r:
             html = r.read().decode("utf-8", errors="ignore")
 
-        # Парсимо блоки повідомлень разом з датою
+        cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=since_hours)
         blocks = re.findall(
-            r'<time datetime="([^"]+)".*?class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>',
+            r'<div class="tgme_widget_message_wrap[^"]*".*?</div>\s*</div>\s*</div>',
             html, re.DOTALL
         )
-
-        cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=since_hours)
         fresh = []
-        for dt_str, text_html in blocks:
-            try:
-                dt = datetime.datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
-                if dt >= cutoff:
-                    clean = re.sub(r'<[^>]+>', "", text_html).strip()
-                    if len(clean) > 60:
+        for block in blocks:
+            dt_match = re.search(r'datetime="([^"]+)"', block)
+            text_match = re.search(r'class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>', block, re.DOTALL)
+            if dt_match and text_match:
+                try:
+                    dt = datetime.datetime.fromisoformat(dt_match.group(1).replace("Z", "+00:00"))
+                    clean = re.sub(r'<[^>]+>', "", text_match.group(1)).strip()
+                    if dt >= cutoff and len(clean) > 60:
                         fresh.append(clean)
-            except:
-                continue
+                except:
+                    continue
         return fresh
     except:
         return []
@@ -53,7 +53,10 @@ def claude(prompt):
         headers={"Content-Type": "application/json", "x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01"}
     )
     with urllib.request.urlopen(req, timeout=60) as r:
-        return json.loads(r.read())["content"][0]["text"]
+        resp = json.loads(r.read())
+    if "error" in resp:
+        raise RuntimeError(f"Claude API error: {resp['error']}")
+    return resp["content"][0]["text"]
 
 def send(text):
     data = json.dumps({"chat_id": ALONA_CHAT_ID, "text": text, "disable_web_page_preview": True}).encode("utf-8")
@@ -83,13 +86,13 @@ posts_text = "\n---\n".join([f"[{p['channel']}] {p['text'][:500]}" for p in all_
 
 digest_text = claude(f"""Ти — ранковий дайджест для Альони Денисюк, CMO "Мережа Права".
 
-Сьогодні {today}. Ось усі свіжі пости за останні 24 години з Telegram-каналів:
+Сьогодні {today}. Ось усі свіжі пости за останні 24 години:
 
 {posts_text}
 
 Твоя задача:
-1. Видали рекламу, самопіар авторів і оголошення про вакансії — це не потрібно.
-2. Якщо кілька постів про одну і ту саму тему — залиш лише один, найкраще розкритий.
+1. Видали рекламу, самопіар авторів і оголошення про вакансії.
+2. Якщо кілька постів про одну тему — залиш один, найкраще розкритий.
 3. Все решта публікуй — без обмежень по кількості.
 
 Для кожного поста — одне речення з суттю, конкретно і по-людськи. Без води.
@@ -99,10 +102,10 @@ digest_text = claude(f"""Ти — ранковий дайджест для Ал�
 
 1. [одне речення з суттю] — @channelname
 2. [одне речення з суттю] — @channelname
-...і так далі, скільки є
+...і так далі
 
-В кінці окремим рядком:
-⭐ Топ для LinkedIn: [3 номери які найбільше підходять для LinkedIn-контенту — одним реченням чому]""")
+В кінці:
+⭐ Топ для LinkedIn: [3 номери + одне речення чому]""")
 
 print("Sending digest...")
 chunks = []
