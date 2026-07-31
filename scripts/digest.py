@@ -28,7 +28,7 @@ def fetch_channel(ch):
 def claude(prompt):
     data = json.dumps({
         "model": "claude-haiku-4-5-20251001",
-        "max_tokens": 2500,
+        "max_tokens": 3500,
         "messages": [{"role": "user", "content": prompt}]
     }).encode("utf-8")
     req = urllib.request.Request(
@@ -53,15 +53,15 @@ all_posts = []
 for ch in CHANNELS:
     posts = fetch_channel(ch)
     for p in posts:
-        all_posts.append(f"[{ch}] {p[:400]}")
+        all_posts.append({"channel": ch, "text": p})
     print(f"  {ch}: {len(posts)} posts")
 
 if not all_posts:
-    send("Канали мовчать сьогодні \U0001F92B Повернусь завтра.")
+    send("Канали мовчать сьогодні 🤫 Повернусь завтра.")
     exit()
 
 today = datetime.date.today().strftime("%d.%m.%Y")
-posts_text = "\n---\n".join(all_posts[:40])
+posts_text = "\n---\n".join([f"[{p['channel']}] {p['text'][:400]}" for p in all_posts[:50]])
 
 digest_text = claude(f"""Ти — ранковий дайджест для Альони Денисюк, CMO "Мережа Права". Вона будує особистий бренд у LinkedIn.
 
@@ -69,22 +69,35 @@ digest_text = claude(f"""Ти — ранковий дайджест для Ал�
 
 {posts_text}
 
-Вибери 5-7 найцікавіших для LinkedIn. Пріоритет: маркетинг-інсайти, AI-тренди, кейси, практичні поради, статистика. Ігноруй рекламу і самопіар.
+Відбери 15-20 найрізноманітніших постів. Ігноруй рекламу, самопіар і оголошення про вакансії.
 
-Напиши дайджест українською (до 3500 символів):
-Доброго ранку! Ось що цікавого для LinkedIn сьогодні:
+Для КОЖНОГО поста напиши одне речення — суть ідеї, конкретно і по-людськи. Без води.
 
-1. [Назва теми]
-[2-3 речення]
-https://t.me/channelname
+Формат:
+📌 Ранковий дайджест {today}
 
-...""")
+1. [одне речення з суттю] — @channelname
+2. [одне речення з суттю] — @channelname
+...і так 15-20 пунктів
+
+В кінці окремим рядком:
+⭐ Топ для LinkedIn сьогодні: [назви номери 3 постів які найбільше підходять для LinkedIn-контенту і чому — одним реченням]""")
 
 print("Sending digest...")
-if len(digest_text) > 3800:
-    mid = digest_text.rfind("\n", 0, 3800 // 2)
-    send(digest_text[:mid])
-    send(digest_text[mid:])
-else:
-    send(digest_text)
-print("Done!")
+
+# Розбити на частини якщо довго
+chunks = []
+current = ""
+for line in digest_text.split("\n"):
+    if len(current) + len(line) + 1 > 3800:
+        chunks.append(current)
+        current = line
+    else:
+        current += "\n" + line
+if current:
+    chunks.append(current)
+
+for chunk in chunks:
+    send(chunk.strip())
+
+print(f"Done! Sent {len(chunks)} message(s)")
