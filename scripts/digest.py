@@ -11,7 +11,7 @@ CHANNELS = [
     "utpumene","mflg_agency","umarketer","creativeness_marketing"
 ]
 
-def fetch_channel(ch):
+def fetch_channel_fresh(ch, since_hours=24):
     try:
         req = urllib.request.Request(
             f"https://t.me/s/{ch}",
@@ -19,16 +19,32 @@ def fetch_channel(ch):
         )
         with urllib.request.urlopen(req, timeout=15) as r:
             html = r.read().decode("utf-8", errors="ignore")
-        posts = re.findall(r'class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>', html, re.DOTALL)
-        clean = [re.sub(r'<[^>]+>', "", p).strip() for p in posts[-3:]]
-        return [p for p in clean if len(p) > 60]
+
+        # Парсимо блоки повідомлень разом з датою
+        blocks = re.findall(
+            r'<time datetime="([^"]+)".*?class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>',
+            html, re.DOTALL
+        )
+
+        cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=since_hours)
+        fresh = []
+        for dt_str, text_html in blocks:
+            try:
+                dt = datetime.datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
+                if dt >= cutoff:
+                    clean = re.sub(r'<[^>]+>', "", text_html).strip()
+                    if len(clean) > 60:
+                        fresh.append(clean)
+            except:
+                continue
+        return fresh
     except:
         return []
 
 def claude(prompt):
     data = json.dumps({
         "model": "claude-haiku-4-5-20251001",
-        "max_tokens": 3500,
+        "max_tokens": 4000,
         "messages": [{"role": "user", "content": prompt}]
     }).encode("utf-8")
     req = urllib.request.Request(
@@ -48,44 +64,47 @@ def send(text):
     with urllib.request.urlopen(req, timeout=15) as r:
         return json.loads(r.read())
 
-print("Fetching channels...")
+print("Fetching fresh posts (last 24h)...")
 all_posts = []
 for ch in CHANNELS:
-    posts = fetch_channel(ch)
+    posts = fetch_channel_fresh(ch)
     for p in posts:
         all_posts.append({"channel": ch, "text": p})
-    print(f"  {ch}: {len(posts)} posts")
+    print(f"  {ch}: {len(posts)} fresh posts")
+
+print(f"Total fresh posts: {len(all_posts)}")
 
 if not all_posts:
     send("Канали мовчать сьогодні 🤫 Повернусь завтра.")
     exit()
 
 today = datetime.date.today().strftime("%d.%m.%Y")
-posts_text = "\n---\n".join([f"[{p['channel']}] {p['text'][:400]}" for p in all_posts[:50]])
+posts_text = "\n---\n".join([f"[{p['channel']}] {p['text'][:500]}" for p in all_posts])
 
-digest_text = claude(f"""Ти — ранковий дайджест для Альони Денисюк, CMO "Мережа Права". Вона будує особистий бренд у LinkedIn.
+digest_text = claude(f"""Ти — ранковий дайджест для Альони Денисюк, CMO "Мережа Права".
 
-Сьогодні {today}. Ось свіжі пости з Telegram-каналів:
+Сьогодні {today}. Ось усі свіжі пости за останні 24 години з Telegram-каналів:
 
 {posts_text}
 
-Відбери 15-20 найрізноманітніших постів. Ігноруй рекламу, самопіар і оголошення про вакансії.
+Твоя задача:
+1. Видали рекламу, самопіар авторів і оголошення про вакансії — це не потрібно.
+2. Якщо кілька постів про одну і ту саму тему — залиш лише один, найкраще розкритий.
+3. Все решта публікуй — без обмежень по кількості.
 
-Для КОЖНОГО поста напиши одне речення — суть ідеї, конкретно і по-людськи. Без води.
+Для кожного поста — одне речення з суттю, конкретно і по-людськи. Без води.
 
 Формат:
 📌 Ранковий дайджест {today}
 
 1. [одне речення з суттю] — @channelname
 2. [одне речення з суттю] — @channelname
-...і так 15-20 пунктів
+...і так далі, скільки є
 
 В кінці окремим рядком:
-⭐ Топ для LinkedIn сьогодні: [назви номери 3 постів які найбільше підходять для LinkedIn-контенту і чому — одним реченням]""")
+⭐ Топ для LinkedIn: [3 номери які найбільше підходять для LinkedIn-контенту — одним реченням чому]""")
 
 print("Sending digest...")
-
-# Розбити на частини якщо довго
 chunks = []
 current = ""
 for line in digest_text.split("\n"):
@@ -100,4 +119,4 @@ if current:
 for chunk in chunks:
     send(chunk.strip())
 
-print(f"Done! Sent {len(chunks)} message(s)")
+print(f"Done! {len(all_posts)} fresh posts → sent {len(chunks)} message(s)")
