@@ -136,8 +136,7 @@ horoscope_text = gramotey(horoscope_raw)
 print(horoscope_text)
 print("================")
 
-send_text(horoscope_text)
-print("Horoscope sent!")
+print("Horoscope skipped (disabled)")
 
 tarot_raw = claude(f"""Карта таро дня: {card_name}.
 Напиши 3 речення простою живою українською — тепло і природно, для людей що починають свій день.
