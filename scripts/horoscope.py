@@ -137,9 +137,9 @@ GREETINGS = [
     "Хей, команда! Новий день, нові підказки від зірок, і жодних правок до них.",
     "Привітики! Я вже зазирнув у зорі, поки ви відкривали ноутбуки.",
 ]
-# По черзі за робочими днями розсилки (пн–чт), починаючи з 08.12.2026
+# По черзі за робочими днями розсилки (пн–пт), починаючи з 08.12.2026
 _first = datetime.date(2026, 12, 8)
-_sends = sum(1 for k in range((today - _first).days + 1) if (_first + datetime.timedelta(days=k)).weekday() < 4)
+_sends = sum(1 for k in range((today - _first).days + 1) if (_first + datetime.timedelta(days=k)).weekday() < 5)
 greeting = SPECIAL_GREETINGS.get(today) or GREETINGS[max(_sends - 1, 0) % len(GREETINGS)]
 
 horoscope_raw = claude(f"""Ти пишеш щоденний гороскоп для Telegram-чату маркетингової команди юридичної компанії. Сьогодні {today.strftime("%d.%m.%Y")}, {weekday}.
