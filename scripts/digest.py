@@ -4,6 +4,9 @@ from zoneinfo import ZoneInfo
 TELEGRAM_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 ANTHROPIC_KEY = os.environ["ANTHROPIC_API_KEY"]
 ALONA_CHAT_ID = 5112530455
+# Чат Dept Of Marketing & Communications. Поки Альона дивиться превʼю, командна частина йде їй, а не сюди.
+TEAM_CHAT_ID = -1002879305150
+SEND_TEAM_TO_CHAT = os.environ.get("SEND_TEAM_TO_CHAT") == "true"
 MODEL = "claude-sonnet-5-5"
 
 CHANNELS = [
@@ -18,6 +21,21 @@ READER = """Альона, CMO групи компаній. Головний бі
 Також веде маркетинг: Агріум (юрпослуги для аграріїв), Фінансова безпека (кредитний напрям), FPL (бухгалтерський супровід бізнесу, B2B).
 Команда: Настя Кордас (заступниця по МП, операційка, бюджети), Олександр Тертиця (керівник інтернет-маркетингу: performance, сайт, аналітика), Юлія Омеляненко (комунікації: SMM, YouTube, ЗМІ, партнерства), Саша Тесленко (CRM, розсилки, застосунок).
 Що їй важливо зараз: зміни в Meta Ads і Google Ads, особливо правила для юридичних і фінансових послуг; конверсія лідів у клієнтів; бренд-стратегія (працюємо з агенцією iDealers); AI-інструменти для маркетингу; управління командою і найм; B2B-маркетинг для FPL; особистий бренд у LinkedIn (мета: щоб хотіли працювати в її команді)."""
+
+# Кого тегати в командному дайджесті. Новий напрям = новий рядок.
+ROSTER = {
+    "video": {"emoji": "🎬", "tags": ["@TwoNbureau", "@Oleksii_Khimich"],
+              "about": "відеооператори-монтажери YouTube-каналу: зйомка, монтаж, прийоми й трюки, AI для зйомки і монтажу, зміни YouTube"},
+    "smm": {"emoji": "📱", "tags": ["@lunechett", "@nastia1402"],
+            "about": "SMM-спеціалістки: Instagram, Facebook, Telegram, TikTok; створення контенту, тренди, AI-інструменти для соцмереж, контент-плани, зміни алгоритмів"},
+    "crm": {"emoji": "💌", "tags": ["@alexandrateslenko"],
+            "about": "CRM і retention: email і Viber-розсилки, прогріви, CRM, сегментація, персоналізація, бонусні й реферальні програми, мобільний застосунок, робота з базою"},
+    # Поки Олександра Тертиці нема в чаті, performance теж іде Насті
+    "lead": {"emoji": "🎯", "tags": ["@mononog"],
+             "about": "Настя Кордас, головний маркетолог Мережі Права і майбутня заступниця CMO: стратегічні рішення, бренд, а також performance і digital: новини Meta Ads, Google Ads, TikTok Ads, ChatGPT Ads, AI для лідогенерації, усе, що посилює ліди"},
+    "strategy": {"emoji": "🧭", "tags": ["@wladyslav_kr"],
+                 "about": "маркетолог нових напрямів (B2C кредитні послуги і B2B аграрне право): лише найважливіше і стратегічне: дослідження аудиторії, позиціонування, розвиток бренду, B2B і B2C-просування"},
+}
 
 def post_json(url, payload, headers, timeout):
     req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers)
@@ -40,24 +58,27 @@ def claude(prompt, max_tokens=16000):
         raise RuntimeError(f"Порожня відповідь моделі: {json.dumps(resp, ensure_ascii=False)[:1000]}")
     return text
 
-def send(text):
-    # Telegram обмежує повідомлення 4096 символами, ріжемо по рядках
+def claude_json(prompt):
+    text = claude(prompt)
+    return json.loads(text[text.find("{"):text.rfind("}") + 1])
+
+def send(text, chat_id=ALONA_CHAT_ID, parse_html=False):
+    # Telegram обмежує повідомлення 4096 символами. Ріжемо по порожніх рядках, щоб не розірвати HTML-тег
     chunks, current = [], ""
-    for line in text.split("\n"):
-        if len(current) + len(line) + 1 > 3800:
+    for block in text.split("\n\n"):
+        if current and len(current) + len(block) + 2 > 3800:
             chunks.append(current)
-            current = line
+            current = block
         else:
-            current += "\n" + line
+            current = f"{current}\n\n{block}" if current else block
     if current.strip():
         chunks.append(current)
     for chunk in chunks:
-        post_json(
-            f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage",
-            {"chat_id": ALONA_CHAT_ID, "text": chunk.strip(), "disable_web_page_preview": True},
-            {"Content-Type": "application/json; charset=utf-8"},
-            timeout=15,
-        )
+        payload = {"chat_id": chat_id, "text": chunk.strip(), "disable_web_page_preview": True}
+        if parse_html:
+            payload["parse_mode"] = "HTML"
+        post_json(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage", payload,
+                  {"Content-Type": "application/json; charset=utf-8"}, timeout=15)
 
 def fetch_channel(ch, since):
     """Пости каналу, новіші за since. Публічна сторінка t.me/s віддає ~20 постів, тому гортаємо назад."""
@@ -87,8 +108,19 @@ def fetch_channel(ch, since):
                 continue
             clean = html.unescape(re.sub(r"<br\s*/?>", "\n", text_m.group(1)))
             clean = re.sub(r"<[^>]+>", "", clean).strip()
+            # Посилання на першоджерело: з тексту поста і з превʼю лінка, без посилань на сам Telegram
+            hrefs = re.findall(r'href="(https?://[^"]+)"', text_m.group(1))
+            preview = re.search(r'class="tgme_widget_message_link_preview"[^>]*href="(https?://[^"]+)"', block)
+            if preview:
+                hrefs.append(preview.group(1))
+            links = []
+            for h in hrefs:
+                # У сторінці Telegram посилання бувають закодовані двічі (&amp;amp;)
+                h = html.unescape(html.unescape(h))
+                if not re.match(r"https?://(t\.me|telegram\.(me|org))/", h) and h not in links:
+                    links.append(h)
             if len(clean) > 60:
-                posts.append({"channel": ch, "url": f"https://t.me/{ch}/{post_m.group(1)}", "text": clean})
+                posts.append({"channel": ch, "url": f"https://t.me/{ch}/{post_m.group(1)}", "text": clean, "links": links[:3]})
         ids = [int(x) for x in re.findall(r'data-post="[^"/]+/(\d+)"', page)]
         if not ids or (oldest_on_page and oldest_on_page < since):
             break
@@ -105,9 +137,28 @@ def collect(since):
     return all_posts
 
 def as_text(posts, limit):
-    return "\n---\n".join(f"[{p['url']}] {p['text'][:limit]}" for p in posts)
+    out = []
+    for p in posts:
+        links = (" ПОСИЛАННЯ: " + " ".join(p.get("links", []))) if p.get("links") else ""
+        out.append(f"[ПОСТ: {p['url']}]{links}\n{p['text'][:limit]}")
+    return "\n---\n".join(out)
 
-STYLE = """Мова: жива сучасна українська, звертання на «ти». Прості короткі речення. Без тире, без канцеляриту, без метафор. Емодзі тільки ті, що в шаблоні."""
+STYLE = """Мова: жива сучасна українська, звертання на «ти». Прості короткі речення. Без тире, без канцеляриту, без метафор."""
+
+def pick_url(item, posts):
+    """Посилання на першоджерело, якщо модель дала справжнє з поста; інакше сам пост у Telegram."""
+    known_posts = {p["url"]: p for p in posts}
+    known_links = {l for p in posts for l in p.get("links", [])}
+    url = item.get("url", "")
+    if url in known_links:
+        return url
+    post = known_posts.get(item.get("post", ""))
+    if post and post.get("links"):
+        return post["links"][0]
+    return item.get("post") if item.get("post") in known_posts else ""
+
+def esc(s):
+    return html.escape(str(s or ""), quote=False)
 
 def weekly(now):
     posts = collect(now - datetime.timedelta(days=7))
@@ -115,32 +166,65 @@ def weekly(now):
         send("За тиждень канали майже мовчали, дайджесту не буде.")
         return
     week = f"{(now - datetime.timedelta(days=7)).strftime('%d.%m')}–{now.strftime('%d.%m')}"
-    send(claude(f"""Ти особистий аналітик маркетингових новин.
+    roster_text = "\n".join(f'- "{k}": {v["about"]}' for k, v in ROSTER.items())
+    data = claude_json(f"""Ти аналітик маркетингових новин для команди юридичної компанії.
 
-ДЛЯ КОГО:
+КОМАНДА І ЇЇ КОНТЕКСТ:
 {READER}
 
-ЗАВДАННЯ: з постів маркетингових Telegram-каналів за тиждень вибери максимум 5 найкорисніших саме для неї. Краще 3 сильні, ніж 5 посередніх.
-Відкидай: рекламу курсів і послуг, самопіар авторів, вакансії, загальні мотиваційні тексти, новини без практичного висновку.
-Якщо одна тема в кількох каналах, це сигнал важливості: обʼєднай в один пункт.
+ХТО ЩО ЧИТАЄ (ключі для поля who):
+{roster_text}
 
-ФОРМАТ (лише текст, без вступу і висновку):
-📌 Маркетинг за тиждень {week}
+ЗАВДАННЯ. З постів маркетингових Telegram-каналів за тиждень зроби дві добірки.
 
-1. [Заголовок у 3–6 слів]
-Що сталося: [1–2 речення, конкретно, з цифрами, якщо є]
-Для нас: [чому це важливо для МП, Агріуму, ФБ чи FPL, назви конкретний бізнес]
-Що робити: [конкретна дія або «переслати [імʼя]: [що перевірити]»]
-Джерело: [посилання з квадратних дужок]
+1. "team": максимум 5 новин, які реально стануть у пригоді комусь із команди в роботі. Кожна новина має конкретного адресата з переліку вище. Немає адресата, не бери новину. Краще 3 влучні, ніж 5 сумнівних. Для "strategy" бери максимум одну, тільки справді вагому. Новини про платформи реклами і лідген адресуй "lead".
+2. "cmo": максимум 3 новини для самої Альони (стратегія, платформи, правила реклами, бренд), які не повторюють "team".
+3. "linkedin": одна ідея поста для її особистого бренду з цього тижня, одним-двома реченнями.
 
-(і так далі)
+Відкидай рекламу курсів і послуг, самопіар авторів, вакансії, меми без практичної користі, новини без висновку.
+Якщо одна тема в кількох каналах, обʼєднай.
 
-💡 Ідея для LinkedIn: [одна тема поста з цього тижня і кут подачі одним реченням, під її особистий бренд]
+Для кожної новини:
+- "title": 3–7 слів, суть, без емодзі;
+- "summary": 1–2 короткі речення, що сталося і чим корисно, з цифрами, якщо є;
+- "post": точне посилання з [ПОСТ: ...];
+- "url": посилання на першоджерело з «ПОСИЛАННЯ:» цього поста, якщо воно веде на саму новину (сайт, блог, дослідження, офіційне оголошення). Якщо такого нема, порожній рядок.
+- для "team" ще "who": список ключів адресатів.
 
 {STYLE}
 
+Відповідай ТІЛЬКИ JSON такого вигляду:
+{{"team": [{{"title": "", "summary": "", "post": "", "url": "", "who": [""]}}],
+  "cmo": [{{"title": "", "summary": "", "post": "", "url": ""}}],
+  "linkedin": ""}}
+
 ПОСТИ:
-{as_text(posts, 700)}"""))
+{as_text(posts, 700)}""")
+
+    team_blocks = [f"📌 <b>Корисне для команди · {week}</b>"]
+    for item in data.get("team", []):
+        who = [w for w in item.get("who", []) if w in ROSTER]
+        if not who:
+            continue
+        tags = " ".join(t for w in who for t in ROSTER[w]["tags"])
+        url = pick_url(item, posts)
+        more = f'<a href="{esc(url)}">Детальніше</a> · ' if url else ""
+        team_blocks.append(f'{ROSTER[who[0]]["emoji"]} <b>{esc(item.get("title"))}</b>\n{esc(item.get("summary"))}\n{more}{tags}')
+
+    cmo_blocks = [f"🧭 <b>Тобі на тиждень · {week}</b>"]
+    for item in data.get("cmo", []):
+        url = pick_url(item, posts)
+        more = f'\n<a href="{esc(url)}">Детальніше</a>' if url else ""
+        cmo_blocks.append(f'<b>{esc(item.get("title"))}</b>\n{esc(item.get("summary"))}{more}')
+    if data.get("linkedin"):
+        cmo_blocks.append(f'💡 <b>Ідея для LinkedIn</b>\n{esc(data["linkedin"])}')
+
+    if len(team_blocks) > 1:
+        if SEND_TEAM_TO_CHAT:
+            send("\n\n".join(team_blocks), chat_id=TEAM_CHAT_ID, parse_html=True)
+        else:
+            send("👀 <i>Превʼю: так це виглядатиме в чаті маркетингу</i>\n\n" + "\n\n".join(team_blocks), parse_html=True)
+    send("\n\n".join(cmo_blocks), parse_html=True)
 
 def urgent(now):
     posts = collect(now - datetime.timedelta(hours=24))
@@ -162,7 +246,7 @@ def urgent(now):
 
 [Що сталося, 1–2 речення]
 Що робити: [дія або кому переслати]
-Джерело: [посилання]
+Джерело: [посилання на першоджерело з «ПОСИЛАННЯ:», якщо є, інакше на пост]
 
 {STYLE}
 
