@@ -26,7 +26,11 @@ def claude(prompt, max_tokens=2500):
         {"Content-Type": "application/json", "x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01"},
         timeout=90,
     )
-    return resp["content"][0]["text"]
+    # Нові моделі можуть віддавати кілька блоків (не лише текст), беремо тільки текстові
+    text = "".join(b.get("text", "") for b in resp["content"] if b.get("type") == "text").strip()
+    if not text:
+        raise RuntimeError(f"Порожня відповідь моделі: {json.dumps(resp, ensure_ascii=False)[:1000]}")
+    return text
 
 def send_text(text):
     for chat_id in CHAT_IDS:
