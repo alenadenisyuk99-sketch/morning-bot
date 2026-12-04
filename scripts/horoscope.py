@@ -19,12 +19,13 @@ def post_json(url, payload, headers, timeout):
         # Друкуємо тіло помилки, щоб у логах GitHub Actions було видно справжню причину
         raise RuntimeError(f"HTTP {e.code} від {url.split('/bot')[0]}: {e.read().decode('utf-8', 'replace')}")
 
-def claude(prompt, max_tokens=2500):
+# Запас з урахуванням того, що модель спершу «думає», а вже потім пише текст
+def claude(prompt, max_tokens=16000):
     resp = post_json(
         "https://api.anthropic.com/v1/messages",
         {"model": MODEL, "max_tokens": max_tokens, "messages": [{"role": "user", "content": prompt}]},
         {"Content-Type": "application/json", "x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01"},
-        timeout=90,
+        timeout=300,
     )
     # Нові моделі можуть віддавати кілька блоків (не лише текст), беремо тільки текстові
     text = "".join(b.get("text", "") for b in resp["content"] if b.get("type") == "text").strip()
