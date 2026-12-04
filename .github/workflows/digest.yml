@@ -8,6 +8,10 @@ on:
         type: choice
         options: [auto, weekly, urgent]
         default: auto
+      to_chat:
+        description: "Командну частину надіслати в чат маркетингу (інакше превʼю Альоні)"
+        type: boolean
+        default: false
 
 jobs:
   send:
@@ -19,4 +23,5 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           DIGEST_MODE: ${{ inputs.mode }}
+          SEND_TEAM_TO_CHAT: ${{ inputs.to_chat }}
         run: python3 scripts/digest.py

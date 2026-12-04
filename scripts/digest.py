@@ -168,6 +168,7 @@ def weekly(now):
         send("За тиждень канали майже мовчали, дайджесту не буде.")
         return
     week = f"{(now - datetime.timedelta(days=7)).strftime('%d.%m')}–{now.strftime('%d.%m')}"
+    next_week = f"{now.strftime('%d.%m')}–{(now + datetime.timedelta(days=6)).strftime('%d.%m')}"
     roster_text = "\n".join(f'- "{k}": {v["about"]}' for k, v in ROSTER.items())
     data = claude_json(f"""Ти аналітик маркетингових новин для команди юридичної компанії.
 
@@ -182,6 +183,7 @@ def weekly(now):
 1. "team": максимум 5 новин, які реально стануть у пригоді комусь із команди в роботі. Кожна новина має конкретного адресата з переліку вище. Немає адресата, не бери новину. Краще 3 влучні, ніж 5 сумнівних. Для "strategy" бери максимум одну, тільки справді вагому. Новини про платформи реклами і лідген адресуй "lead".
 2. "cmo": максимум 3 новини для самої Альони (стратегія, платформи, правила реклами, бренд), які не повторюють "team".
 3. "linkedin": одна ідея поста для її особистого бренду з цього тижня, одним-двома реченнями.
+4. "events": заходи, які відбуваються з {now.strftime('%d.%m.%Y')} по {(now + datetime.timedelta(days=6)).strftime('%d.%m.%Y')} включно: конференції, вебінари, офлайн-зустрічі, старти курсів. Тільки ті, де в пості є дата в цьому проміжку. Кожному захід адресат з переліку. Максимум 5. Немає таких, порожній список.
 
 Відкидай рекламу курсів і послуг, самопіар авторів, вакансії, меми без практичної користі, новини без висновку.
 Якщо одна тема в кількох каналах, обʼєднай.
@@ -191,13 +193,15 @@ def weekly(now):
 - "summary": 1–2 короткі речення, що сталося і чим корисно, з цифрами, якщо є. Якщо є що порадити, то легко, як підказка колеги, а не наказ: «варто…», «можна було б…», «краще буде, якщо…». Без наказового способу («зробіть», «маркуйте», «перевірте»);
 - "post": точне посилання з [ПОСТ: ...];
 - "url": посилання на першоджерело з «ПОСИЛАННЯ:» цього поста, якщо воно веде на саму новину (сайт, блог, дослідження, офіційне оголошення). Якщо такого нема, порожній рядок.
-- для "team" ще "who": список ключів адресатів.
+- для "team" і "events" ще "who": список ключів адресатів;
+- для "events" ще "date": коротко дата, час і формат, наприклад «9.12, 18:30, онлайн».
 
 {STYLE}
 
 Відповідай ТІЛЬКИ JSON такого вигляду:
 {{"team": [{{"title": "", "summary": "", "post": "", "url": "", "who": [""]}}],
   "cmo": [{{"title": "", "summary": "", "post": "", "url": ""}}],
+  "events": [{{"date": "", "title": "", "summary": "", "post": "", "url": "", "who": [""]}}],
   "linkedin": ""}}
 
 ПОСТИ:
@@ -212,6 +216,19 @@ def weekly(now):
         url = pick_url(item, posts)
         more = f'<a href="{esc(url)}">Детальніше</a> · ' if url else ""
         team_blocks.append(f'{ROSTER[who[0]]["emoji"]} <b>{esc(item.get("title"))}</b>\n{esc(item.get("summary"))}\n{more}{tags}')
+
+    events = []
+    for item in data.get("events", []):
+        who = [w for w in item.get("who", []) if w in ROSTER]
+        if not who:
+            continue
+        tags = " ".join(dict.fromkeys(t for w in who for t in ROSTER[w]["tags"]))
+        url = pick_url(item, posts)
+        more = f'<a href="{esc(url)}">Деталі</a> · ' if url else ""
+        events.append(f'<b>{esc(item.get("date"))} · {esc(item.get("title"))}</b>\n{esc(item.get("summary"))}\n{more}{tags}')
+    if events:
+        team_blocks.append(f"🗓 <b>Заходи на тиждень · {next_week}</b>")
+        team_blocks += events
 
     cmo_blocks = [f"🧭 <b>Тобі на тиждень · {week}</b>"]
     for item in data.get("cmo", []):
