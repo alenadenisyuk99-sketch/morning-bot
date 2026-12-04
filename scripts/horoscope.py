@@ -1,157 +1,131 @@
-import urllib.request, json, os, datetime, random
+import urllib.request, urllib.error, json, os, datetime
+from zoneinfo import ZoneInfo
 
 TELEGRAM_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 ANTHROPIC_KEY = os.environ["ANTHROPIC_API_KEY"]
 CHAT_IDS = [-1002879305150, -1003988330017]
+ALONA_CHAT_ID = 5112530455
+# Тестовий запуск (Run workflow → test = true) шле тільки Альоні, а не в чати команди
+if os.environ.get("TEST_RUN") == "true":
+    CHAT_IDS = [ALONA_CHAT_ID]
+MODEL = "claude-sonnet-5-5"
 
-def claude(prompt, max_tokens=2000, model="claude-haiku-4-5-20251001"):
-    data = json.dumps({
-        "model": model,
-        "max_tokens": max_tokens,
-        "messages": [{"role": "user", "content": prompt}]
-    }).encode("utf-8")
-    req = urllib.request.Request(
+def post_json(url, payload, headers, timeout):
+    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        # Друкуємо тіло помилки, щоб у логах GitHub Actions було видно справжню причину
+        raise RuntimeError(f"HTTP {e.code} від {url.split('/bot')[0]}: {e.read().decode('utf-8', 'replace')}")
+
+def claude(prompt, max_tokens=2500):
+    resp = post_json(
         "https://api.anthropic.com/v1/messages",
-        data=data,
-        headers={"Content-Type": "application/json", "x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01"}
+        {"model": MODEL, "max_tokens": max_tokens, "messages": [{"role": "user", "content": prompt}]},
+        {"Content-Type": "application/json", "x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01"},
+        timeout=90,
     )
-    with urllib.request.urlopen(req, timeout=60) as r:
-        resp = json.loads(r.read())
-    if "error" in resp:
-        raise RuntimeError(f"Claude API error: {resp['error']}")
     return resp["content"][0]["text"]
-
-def gramotey(text):
-    return claude(f"""Ти — редактор гороскопу. Прочитай текст і виправ усі місця де щось незрозуміло або звучить дивно.
-
-ВИПРАВЛЯЙ ЦІ ТИПИ ПОМИЛОК:
-
-1. Незрозумілі метафори — коли незрозуміло про що мова.
-   Погано: "коли схід напружений, то й світ сірий" → (який схід? незрозуміло) → Добре: "якщо зранку настрій кислий, спробуй змінити обстановку"
-   Погано: "ловитимуть око тим, хто наймає" → Добре: "роботодавці це помітять"
-
-2. Граматично криві речення — де слова не поєднуються природно.
-   Погано: "попросити ту людину про важливу розмову, родинну чи про близького" → Добре: "поговори сьогодні з кимось близьким про щось важливе"
-
-3. Книжні фразеологізми — які так не говорять у звичайній мові.
-   Погано: "ходити навколо справи" → Добре: "не тягни, скажи прямо"
-   Погано: "посидючість ловитиме погляди" → Добре: "старання будуть помічені"
-
-4. Русизми та суржик: "да"→"так", "ладно"→"добре", "конечно"→"звісно", "дверь"→"двері", "мелочей"→"дрібниць".
-
-ГОЛОВНЕ ПРАВИЛО: якщо після прочитання речення не одразу зрозуміло про що воно — переписати простіше. Нехай буде банально, але зрозуміло.
-
-Не міняй структуру, порядок знаків і смайли. Поверни лише виправлений текст, без коментарів.
-
-ТЕКСТ:
-{text}""", max_tokens=2500, model="claude-sonnet-4-5")
 
 def send_text(text):
     for chat_id in CHAT_IDS:
-        data = json.dumps({"chat_id": chat_id, "text": text}).encode("utf-8")
-        req = urllib.request.Request(
+        post_json(
             f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage",
-            data=data, headers={"Content-Type": "application/json; charset=utf-8"}
+            {"chat_id": chat_id, "text": text},
+            {"Content-Type": "application/json; charset=utf-8"},
+            timeout=15,
         )
-        with urllib.request.urlopen(req, timeout=15) as r:
-            json.loads(r.read())
 
-def send_photo(url, caption):
-    for chat_id in CHAT_IDS:
-        data = json.dumps({"chat_id": chat_id, "photo": url, "caption": caption}).encode("utf-8")
-        req = urllib.request.Request(
-            f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendPhoto",
-            data=data, headers={"Content-Type": "application/json; charset=utf-8"}
-        )
-        with urllib.request.urlopen(req, timeout=15) as r:
-            json.loads(r.read())
+today = datetime.datetime.now(ZoneInfo("Europe/Kyiv")).date()
+n = today.toordinal()
+WEEKDAYS = ["понеділок", "вівторок", "середа", "четвер", "пʼятниця", "субота", "неділя"]
+weekday = WEEKDAYS[today.weekday()]
 
-today = datetime.date.today()
-day_of_year = today.timetuple().tm_yday
-
-CARDS = [
-    ("Дурень","RWS_Tarot_00_Fool.jpg"),("Маг","RWS_Tarot_01_Magician.jpg"),
-    ("Велика Жриця","RWS_Tarot_02_High_Priestess.jpg"),("Імператриця","RWS_Tarot_03_Empress.jpg"),
-    ("Імператор","RWS_Tarot_04_Emperor.jpg"),("Ієрофант","RWS_Tarot_05_Hierophant.jpg"),
-    ("Закоханці","RWS_Tarot_06_Lovers.jpg"),("Колісниця","RWS_Tarot_07_Chariot.jpg"),
-    ("Сила","RWS_Tarot_08_Strength.jpg"),("Відлюдник","RWS_Tarot_09_Hermit.jpg"),
-    ("Колесо Фортуни","RWS_Tarot_10_Wheel_of_Fortune.jpg"),("Справедливість","RWS_Tarot_11_Justice.jpg"),
-    ("Повішений","RWS_Tarot_12_Hanged_Man.jpg"),("Смерть","RWS_Tarot_13_Death.jpg"),
-    ("Поміркованість","RWS_Tarot_14_Temperance.jpg"),("Диявол","RWS_Tarot_15_Devil.jpg"),
-    ("Вежа","RWS_Tarot_16_Tower.jpg"),("Зірка","RWS_Tarot_17_Star.jpg"),
-    ("Місяць","RWS_Tarot_18_Moon.jpg"),("Сонце","RWS_Tarot_19_Sun.jpg"),
-    ("Суд","RWS_Tarot_20_Judgement.jpg"),("Світ","RWS_Tarot_21_World.jpg"),
-]
-card_name, card_file = CARDS[day_of_year % 22]
-card_url = f"https://commons.wikimedia.org/wiki/Special:FilePath/{card_file}"
-
+# Три осі різноманітності. Кожна крутиться зі своїм кроком,
+# тому в одного знака комбінація змінюється щодня і не повторюється тижнями.
 SPHERES = [
-    "кохання та стосунки", "фінанси та гроші", "кар'єра та амбіції",
-    "здоров'я та енергія", "родина та близькі", "творчість та натхнення",
-    "дружба та соціум", "особистий розвиток та самопізнання",
-    "відпочинок та відновлення", "комунікація та переговори",
-    "інтуїція та внутрішній стан", "нові можливості та зміни",
+    "робота: задачі, дедлайни, правки",
+    "робота: керівник і колеги",
+    "робота: мітинги, листування, чати",
+    "робота: нова ідея або експеримент",
+    "гроші: витрати, покупки, особистий бюджет",
+    "гроші: заробіток, переговори, цінність своєї праці",
+    "особисте: стосунки з партнером",
+    "особисте: родина і близькі",
+    "особисте: друзі і спілкування поза роботою",
+    "здоровʼя: сон, їжа, рух",
+    "відпочинок: вечір, вихідні, хобі",
+    "внутрішній стан: настрій, рішення, межі",
 ]
-random.seed(day_of_year * 7 + 13)
-daily_spheres = SPHERES.copy()
-random.shuffle(daily_spheres)
-
-signs = [
-    ("♈","Овен"),("♉","Телець"),("♊","Близнюки"),("♋","Рак"),
-    ("♌","Лев"),("♍","Діва"),("♎","Терези"),("♏","Скорпіон"),
-    ("♐","Стрілець"),("♑","Козеріг"),("♒","Водолій"),("♓","Риби"),
+TONES = [
+    "з легким гумором, як жарт колеги з сусіднього столу",
+    "серйозно і тепло, як порада людини, яка тебе знає",
+    "практично і сухо, як лайфхак",
+]
+FORMATS = [
+    "конкретна дія на сьогодні",
+    "застереження, чого сьогодні не робити",
+    "жартівливе передбачення конкретної ситуації дня",
+    "маленький челендж на день",
+    "одне питання, яке варто собі поставити, і що з ним зробити",
 ]
 
-sphere_hints = "\n".join([
-    f"{emoji} {name} → тема дня: {sphere}"
-    for (emoji, name), sphere in zip(signs, daily_spheres)
-])
+SIGNS = [
+    ("♈", "Овен"), ("♉", "Телець"), ("♊", "Близнюки"), ("♋", "Рак"),
+    ("♌", "Лев"), ("♍", "Діва"), ("♎", "Терези"), ("♏", "Скорпіон"),
+    ("♐", "Стрілець"), ("♑", "Козеріг"), ("♒", "Водолій"), ("♓", "Риби"),
+]
 
-horoscope_raw = claude(f"""Ти — астролог, який щодня пише гороскоп для живих людей у Telegram-чаті. Сьогодні {today.strftime("%d.%m.%Y")}.
+plan = "\n".join(
+    f"{emoji} {name}: тема «{SPHERES[(i * 5 + n) % 12]}», тон «{TONES[(i + n) % 3]}», формат «{FORMATS[(i * 2 + n) % 5]}»"
+    for i, (emoji, name) in enumerate(SIGNS)
+)
 
-Правила:
-— Пиши як говориш з другом — просто і природно. Без пафосу, без книжних висловів.
-— Перед тим як написати речення, запитай себе: "чи зрозуміє це звичайна людина з першого разу?" Якщо ні — спрости.
-— Мова: грамотна українська. Жодного суржику і русизмів.
-— Обсяг: рівно 2 речення на кожен знак.
-— Тема: кожен знак отримує підказку в різній сфері (вказано нижче). НЕ згадуй назву сфери у тексті.
-— Конкретика: "зателефонуй другу сьогодні" — добре. "Зірки сприяють гармонії зв'язків" — погано.
-— Ніяких незрозумілих метафор: "схід напружений", "тінь минулого" — такого не писати.
-— Без стереотипів знаку зодіаку.
+horoscope_raw = claude(f"""Ти пишеш щоденний гороскоп для Telegram-чату маркетингової команди юридичної компанії. Сьогодні {today.strftime("%d.%m.%Y")}, {weekday}.
 
-Теми на сьогодні (тільки для тебе, не виводь їх):
-{sphere_hints}
+Гороскоп тут привід усміхнутись і отримати корисну дрібницю на день. Кожна порада має бути такою, щоб людина могла її сьогодні застосувати або впізнати в ній свій день.
 
-Формат:
-Доброго ранку, команда! Зорі сьогодні кажуть:
+ПЛАН НА СЬОГОДНІ (не виводь його, просто виконуй):
+{plan}
 
-♈ Овен: [два речення]
-♉ Телець: [два речення]
+ЯК ПИСАТИ
+1. Рівно 2 короткі речення на знак. Не називай тему, тон чи формат у тексті.
+2. Конкретика. Добре: «Перш ніж погодитись на нову задачу, спитай дедлайн. Сьогодні це врятує тобі вечір». Погано: «Зорі сприяють гармонії у справах».
+3. Гумор з робочого життя маркетолога: правки «останні, чесне слово», дзвінок, що міг бути повідомленням, звіт у пʼятницю ввечері, креатив, який «треба трохи яскравіше». Приклад тону: «Сьогодні керівник запропонує геніальну ідею. Погоджуйся сміливо, цього разу вона справді нормальна». Кожен жарт про іншу ситуацію, не повторюй сюжети між знаками.
+4. Звертання на «ти».
+5. Враховуй день тижня: у понеділок м'який старт, у пʼятницю думки вже про вихідні.
+
+ЗАБОРОНЕНО
+- Порожні обіцянки: «все буде добре», «фінанси порадують», «удача на твоєму боці», «день вдалий», «зорі сприяють», «енергія Всесвіту».
+- Метафори і красиві образи. Якщо речення не зрозуміле з першого прочитання, перепиши простіше.
+- Тире. Замість них кома, крапка або два речення.
+- Стереотипи про знаки («Леви люблять увагу»).
+- Порада про конкретні фінансові рішення (кредити, інвестиції) і про здоровʼя на рівні лікування.
+- Інші емодзі, крім символів знаків.
+- Суржик і русизми.
+
+ФОРМАТ ВІДПОВІДІ (лише текст, без коментарів):
+Доброго ранку, команда! Що кажуть зорі на {weekday}:
+
+♈ Овен: ...
+♉ Телець: ...
 (і так далі для всіх 12 знаків)""")
 
-print("=== HOROSCOPE RAW ===")
-print(horoscope_raw)
-print("=== ГРАМОТЄЙ ===")
-horoscope_text = gramotey(horoscope_raw)
-print(horoscope_text)
-print("================")
+horoscope_text = claude(f"""Ти редактор. Вичитай гороскоп і поверни лише виправлений текст, без коментарів.
 
+Що виправляти:
+- незрозумілі або дивні речення: перепиши простіше;
+- русизми і суржик;
+- тире: заміни на кому, крапку або розбий речення;
+- порожні обіцянки без конкретики («все буде добре», «фінанси порадують»): заміни на конкретну дію;
+- якщо два знаки отримали майже однакову пораду чи жарт, переробити один з них.
+
+Не міняй порядок знаків, символи знаків і перший рядок.
+
+ТЕКСТ:
+{horoscope_raw}""")
+
+print(horoscope_text)
 send_text(horoscope_text)
 print("Horoscope sent!")
-
-tarot_raw = claude(f"""Карта таро дня: {card_name}.
-Напиши 3 речення простою живою українською — тепло і природно, для людей що починають свій день.
-Що ця карта несе сьогодні: яка енергія, що варто врахувати. Темні карти — як виклик або трансформацію, без страшилок.
-Тільки зрозумілі слова і прості речення. Жодного суржику.
-Починай з: 🃏 Карта дня: {card_name}""")
-
-tarot_caption = gramotey(tarot_raw)
-
-print("=== TAROT ===")
-print(tarot_caption)
-try:
-    send_photo(card_url, tarot_caption)
-except Exception as e:
-    print(f"Photo failed ({e}), sending text")
-    send_text(tarot_caption)
-print("Done!")

@@ -1,15 +1,21 @@
-name: Morning Horoscope + Tarot
+name: Morning Horoscope
 
 on:
   workflow_dispatch:
+    inputs:
+      test:
+        description: "Тестовий запуск: надіслати тільки Альоні"
+        type: boolean
+        default: false
 
 jobs:
   send:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Send horoscope and tarot
+      - name: Send horoscope
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TEST_RUN: ${{ inputs.test }}
         run: python3 scripts/horoscope.py
