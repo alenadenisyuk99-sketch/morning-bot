@@ -3,7 +3,8 @@ from zoneinfo import ZoneInfo
 
 TELEGRAM_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 ANTHROPIC_KEY = os.environ["ANTHROPIC_API_KEY"]
-CHAT_IDS = [-1002879305150, -1003988330017]
+# Dept Of Marketing & Communications. Чат «Маркетинг AGRIUM» (-1003988330017) прибрали 04.12.2026: він мертвий
+CHAT_IDS = [-1002879305150]
 ALONA_CHAT_ID = 5112530455
 # Тестовий запуск (Run workflow → test = true) шле тільки Альоні, а не в чати команди
 if os.environ.get("TEST_RUN") == "true":
