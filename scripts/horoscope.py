@@ -171,8 +171,10 @@ horoscope_raw = claude(f"""Ти пишеш щоденний гороскоп д�
 - Суржик і русизми.
 - Клієнти, замовники, ціни для клієнта: команда з клієнтами не працює.
 
+ПРИВІТАННЯ. {greeting_rule}
+
 ФОРМАТ ВІДПОВІДІ (лише текст, без коментарів):
-{greeting_rule}
+[привітання одним рядком]
 
 ♈ Овен: ...
 ♉ Телець: ...
@@ -195,6 +197,10 @@ horoscope_text = claude(f"""Ти редактор. Вичитай гороско
 
 ТЕКСТ:
 {horoscope_raw}""")
+
+# Якщо модель пропустила привітання, ставимо запасне, щоб повідомлення не починалось одразу з Овна
+if horoscope_text.lstrip().startswith("♈"):
+    horoscope_text = SPECIAL_GREETINGS.get(today, "Привітики! Я підготував вам свіжий гороскоп.") + "\n\n" + horoscope_text.lstrip()
 
 print(horoscope_text)
 send_text(horoscope_text)
