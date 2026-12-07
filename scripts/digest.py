@@ -226,9 +226,8 @@ def weekly(now):
         url = pick_url(item, posts)
         more = f'<a href="{esc(url)}">Деталі</a> · ' if url else ""
         events.append(f'<b>{esc(item.get("date"))} · {esc(item.get("title"))}</b>\n{esc(item.get("summary"))}\n{more}{tags}')
-    if events:
-        team_blocks.append(f"🗓 <b>Заходи на тиждень · {next_week}</b>")
-        team_blocks += events
+    # Заходи йдуть окремим повідомленням після новин
+    event_blocks = [f"🗓 <b>Заходи на тиждень · {next_week}</b>"] + events if events else []
 
     cmo_blocks = [f"🧭 <b>Тобі на тиждень · {week}</b>"]
     for item in data.get("cmo", []):
@@ -238,11 +237,13 @@ def weekly(now):
     if data.get("linkedin"):
         cmo_blocks.append(f'💡 <b>Ідея для LinkedIn</b>\n{esc(data["linkedin"])}')
 
-    if len(team_blocks) > 1:
+    for blocks in (team_blocks, event_blocks):
+        if len(blocks) <= 1:
+            continue
         if SEND_TEAM_TO_CHAT:
-            send("\n\n".join(team_blocks), chat_id=TEAM_CHAT_ID, parse_html=True)
+            send("\n\n".join(blocks), chat_id=TEAM_CHAT_ID, parse_html=True)
         else:
-            send("👀 <i>Превʼю: так це виглядатиме в чаті маркетингу</i>\n\n" + "\n\n".join(team_blocks), parse_html=True)
+            send("👀 <i>Превʼю: так це виглядатиме в чаті маркетингу</i>\n\n" + "\n\n".join(blocks), parse_html=True)
     send("\n\n".join(cmo_blocks), parse_html=True)
 
 def urgent(now):
