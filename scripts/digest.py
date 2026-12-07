@@ -39,6 +39,11 @@ ROSTER = {
                  "about": "маркетолог нових напрямів (B2C кредитні послуги і B2B аграрне право): лише найважливіше і стратегічне: дослідження аудиторії, позиціонування, розвиток бренду, B2B і B2C-просування"},
 }
 
+# Разові вступи до командного дайджесту
+INTROS = {
+    datetime.date(2026, 12, 7): "Привіт, команда! Відтепер щопонеділка я надсилатиму вам добірку корисних новин з маркетингу і заходи на тиждень. Прочитайте, будь ласка, і напишіть тут, чи корисно.",
+}
+
 def post_json(url, payload, headers, timeout):
     req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers)
     try:
@@ -208,6 +213,8 @@ def weekly(now):
 {as_text(posts, 700)}""")
 
     team_blocks = [f"📌 <b>Корисне для команди · {week}</b>"]
+    if now.date() in INTROS:
+        team_blocks.insert(0, esc(INTROS[now.date()]))
     for item in data.get("team", []):
         who = [w for w in item.get("who", []) if w in ROSTER]
         if not who:
