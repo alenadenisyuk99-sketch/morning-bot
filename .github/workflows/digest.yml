@@ -11,7 +11,7 @@ on:
       to_chat:
         description: "Командну частину надіслати в чат маркетингу (інакше превʼю Альоні)"
         type: boolean
-        default: false
+        default: true
 
 jobs:
   send:
