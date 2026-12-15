@@ -154,6 +154,49 @@ def collect(since):
     print(f"Усього постів: {len(all_posts)}")
     return all_posts
 
+# Сайти з RSS (14–15.12.2026: Альона просила не обмежуватись Telegram, брати й іноземні джерела).
+# Ad Age блокує ботів, тому через Google News. Заходи: календар DOU з тегом Marketing.
+FEEDS = {"vctr.media": "https://vctr.media/ua/feed/",
+         "Netpeak Journal": "https://netpeak.net/uk/blog/rss/", "Livepage": "https://livepage.ua/feed/",
+         "HubSpot": "https://blog.hubspot.com/marketing/rss.xml", "Seafoam": "https://www.seafoammedia.com/rss.xml",
+         "Because of Marketing": "https://becauseofmarketing.com/feed/",
+         "Ad Age": "https://news.google.com/rss/search?q=site:adage.com+when:7d&hl=en-US&gl=US&ceid=US:en",
+         "DOU-календар": "https://dou.ua/calendar/feed/Marketing/"}
+
+def _clean(x):
+    x = html.unescape(re.sub(r"<!\[CDATA\[|\]\]>", "", x or ""))
+    return html.unescape(re.sub(r"<[^>]+>", " ", x)).strip()
+
+def fetch_feeds(since):
+    from email.utils import parsedate_to_datetime
+    out = []
+    for name, url in FEEDS.items():
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            raw = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "replace")
+        except Exception as e:
+            print(f"  {name}: недоступний ({e})")
+            continue
+        n = 0
+        for it in re.findall(r"<item>(.*?)</item>", raw, re.S)[:25]:
+            def g(tag):
+                m = re.search(rf"<{tag}[^>]*>(.*?)</{tag}>", it, re.S)
+                return m.group(1) if m else ""
+            title, link, desc, pub = _clean(g("title")), _clean(g("link")), _clean(g("description")), g("pubDate").strip()
+            if pub and name != "DOU-календар":
+                try:
+                    if parsedate_to_datetime(pub) < since:
+                        continue
+                except Exception:
+                    pass
+            if not link or not title:
+                continue
+            desc = re.sub(r"\s+", " ", desc)[:500]
+            out.append({"url": link, "text": f"[{name}] {title}. {desc}", "links": [link]})
+            n += 1
+        print(f"  {name}: {n}")
+    return out
+
 def as_text(posts, limit):
     out = []
     for p in posts:
@@ -179,7 +222,7 @@ def esc(s):
     return html.escape(str(s or ""), quote=False)
 
 def weekly(now):
-    posts = collect(now - datetime.timedelta(days=7))
+    posts = collect(now - datetime.timedelta(days=7)) + fetch_feeds(now - datetime.timedelta(days=7))
     if not posts:
         send("За тиждень канали майже мовчали, дайджесту не буде.")
         return
@@ -194,12 +237,12 @@ def weekly(now):
 ХТО ЩО ЧИТАЄ (ключі для поля who):
 {roster_text}
 
-ЗАВДАННЯ. З постів маркетингових Telegram-каналів за тиждень зроби дві добірки.
+ЗАВДАННЯ. З постів маркетингових Telegram-каналів, статей українських і іноземних медіа та календаря заходів за тиждень зроби добірки.
 
-1. "team": максимум 5 новин, які реально стануть у пригоді комусь із команди в роботі. Кожна новина має конкретного адресата з переліку вище. Немає адресата, не бери новину. Краще 3 влучні, ніж 5 сумнівних. Для "strategy" бери максимум одну, тільки справді вагому. Новини про платформи реклами і лідген адресуй "lead".
+1. "team": до 10 новин, які реально стануть у пригоді комусь із команди в роботі. Кожна новина має конкретного адресата з переліку вище. Немає адресата, не бери новину. Пройдись по кожному адресату і подумай, що з тижня корисно саме йому: зміни в рекламних кабінетах, соцмережах і YouTube, поради з контенту, кейси брендів, AI-інструменти, PR і репутація, CRM і розсилки. Бери і українські, і іноземні джерела; іноземні переказуй українською. Зазвичай набирається 7–10. Для "strategy" бери максимум одну, тільки справді вагому. Новини про платформи реклами і лідген адресуй "lead".
 2. "cmo": максимум 3 новини для самої Альони (стратегія, платформи, правила реклами, бренд), які не повторюють "team".
 3. "linkedin": одна ідея поста для її особистого бренду з цього тижня, одним-двома реченнями.
-4. "events": заходи, які відбуваються з {now.strftime('%d.%m.%Y')} по {(now + datetime.timedelta(days=6)).strftime('%d.%m.%Y')} включно: конференції, вебінари, офлайн-зустрічі, старти курсів. Тільки ті, де в пості є дата в цьому проміжку. Кожному захід адресат з переліку. Рекламні пости тут підходять: конференція, вебінар, курс, інтенсив чи тренажер зі стартом у цьому проміжку теж захід. Максимум 6. Немає таких, порожній список.
+4. "events": заходи з {now.strftime('%d.%m.%Y')} по {(now + datetime.timedelta(days=42)).strftime('%d.%m.%Y')} включно: конференції, вебінари, офлайн-зустрічі, старти курсів, відкриті набори на програми. Беруться і з Telegram, і з DOU-календаря. Тільки ті, де є дата в цьому проміжку або відкритий набір. Кожному заходу адресат з переліку; заходи не про маркетинг, комунікації, контент, AI для маркетингу чи бренд роботодавця не бери. Рекламні пости тут підходять. Максимум 10, спершу ті, що цього тижня. Для кожного "soon": true, якщо захід після {(now + datetime.timedelta(days=6)).strftime('%d.%m.%Y')}, інакше false.
 
 Для новин ("team" і "cmo") відкидай рекламу курсів і послуг, самопіар авторів, вакансії, меми без практичної користі, новини без висновку.
 Якщо одна тема в кількох каналах, обʼєднай.
@@ -217,7 +260,7 @@ def weekly(now):
 Відповідай ТІЛЬКИ JSON такого вигляду:
 {{"team": [{{"title": "", "summary": "", "post": "", "url": "", "who": [""]}}],
   "cmo": [{{"title": "", "summary": "", "post": "", "url": ""}}],
-  "events": [{{"date": "", "title": "", "summary": "", "post": "", "url": "", "who": [""]}}],
+  "events": [{{"date": "", "title": "", "summary": "", "post": "", "url": "", "who": [""], "soon": false}}],
   "linkedin": ""}}
 
 ПОСТИ:
@@ -235,7 +278,7 @@ def weekly(now):
         more = f'<a href="{esc(url)}">Детальніше</a> · ' if url else ""
         team_blocks.append(f'{ROSTER[who[0]]["emoji"]} <b>{esc(item.get("title"))}</b>\n{esc(item.get("summary"))}\n{more}{tags}')
 
-    events = []
+    events, later = [], []
     for item in data.get("events", []):
         who = [w for w in item.get("who", []) if w in ROSTER]
         if not who:
@@ -243,9 +286,11 @@ def weekly(now):
         tags = " ".join(dict.fromkeys(t for w in who for t in ROSTER[w]["tags"]))
         url = pick_url(item, posts)
         more = f'<a href="{esc(url)}">Деталі</a> · ' if url else ""
-        events.append(f'<b>{esc(item.get("date"))} · {esc(item.get("title"))}</b>\n{esc(item.get("summary"))}\n{more}{tags}')
-    # Заходи йдуть окремим повідомленням після новин
-    event_blocks = [f"🗓 <b>Заходи на тиждень · {next_week}</b>"] + events if events else []
+        (later if item.get("soon") else events).append(f'<b>{esc(item.get("date"))} · {esc(item.get("title"))}</b>\n{esc(item.get("summary"))}\n{more}{tags}')
+    # Заходи йдуть окремим повідомленням після новин: спершу цей тиждень, потім наперед
+    event_blocks = ([f"🗓 <b>Заходи на тиждень · {next_week}</b>"] + events) if events else []
+    if later:
+        event_blocks += ([] if events else ["🗓 <b>Заходи</b>"]) + ["⏭ <b>Наперед, щоб встигнути зареєструватись</b>"] + later
 
     cmo_blocks = [f"🧭 <b>Тобі на тиждень · {week}</b>"]
     for item in data.get("cmo", []):
