@@ -13,7 +13,7 @@ CHANNELS = [
     "you_can_know_more","besidamedia","marketing_ukr","gravmarketing",
     "Kukurudza_blog","BrainHubbb","target_pane","cozymarketingua",
     "TakTceClear","marketolog_ukr","JenyaSegeda","digitalnia",
-    "utpumene","mflg_agency","umarketer","creativeness_marketing"
+    "utpumene","mflg_agency","umarketer","creativeness_marketing","mmr_ua"
 ]
 
 # Хто читає і що їй важливо. Оновлювати, коли змінюються пріоритети.
@@ -45,13 +45,23 @@ INTROS = {
     datetime.date(2026, 12, 7): "Привіт, команда! Відтепер щопонеділка я надсилатиму вам добірку корисних новин з маркетингу і заходи на тиждень. Прочитайте, будь ласка, і напишіть тут, чи корисно.",
 }
 
-def post_json(url, payload, headers, timeout):
-    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read())
-    except urllib.error.HTTPError as e:
-        raise RuntimeError(f"HTTP {e.code} від {url.split('/bot')[0]}: {e.read().decode('utf-8', 'replace')}")
+# Мережеві збої (14.12.2026 «Connection reset by peer» на запиті до Claude) і перевантаження API повторюємо до 3 разів
+def post_json(url, payload, headers, timeout, attempts=3):
+    import time
+    for i in range(attempts):
+        req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            body = e.read().decode('utf-8', 'replace')
+            if e.code in (429, 500, 502, 503, 529) and i < attempts - 1:
+                print(f"HTTP {e.code}, повтор через {30 * (i + 1)} с"); time.sleep(30 * (i + 1)); continue
+            raise RuntimeError(f"HTTP {e.code} від {url.split('/bot')[0]}: {body}")
+        except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+            if i < attempts - 1:
+                print(f"Мережевий збій ({e}), повтор через {30 * (i + 1)} с"); time.sleep(30 * (i + 1)); continue
+            raise
 
 # Запас з урахуванням того, що модель спершу «думає», а вже потім пише текст
 def claude(prompt, max_tokens=16000):
