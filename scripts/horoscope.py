@@ -142,6 +142,22 @@ _first = datetime.date(2026, 12, 8)
 _sends = sum(1 for k in range((today - _first).days + 1) if (_first + datetime.timedelta(days=k)).weekday() < 5)
 greeting = SPECIAL_GREETINGS.get(today) or GREETINGS[max(_sends - 1, 0) % len(GREETINGS)]
 
+# Пам'ять між днями: останні тексти лежать у horoscope_history.json, щоб модель не повторювала жарти й поради.
+# Якщо файл не читається, гороскоп усе одно працює без історії.
+HISTORY_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "horoscope_history.json")
+def load_history():
+    try:
+        with open(HISTORY_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+        return [h for h in data if isinstance(h, dict) and h.get("text") and h.get("date") != today.isoformat()][-7:]
+    except Exception:
+        return []
+history = load_history()
+if history:
+    history_block = "ВЖЕ БУЛО В ОСТАННІ ДНІ (не повторюй ні жарти, ні ситуації, ні поради, ні конструкції фраз, ні початки. Кожен знак сьогодні має отримати щось нове):\n\n" + "\n\n".join(f"[{h['date']}]\n{h['text']}" for h in history)
+else:
+    history_block = ""
+
 horoscope_raw = claude(f"""Ти пишеш щоденний гороскоп для Telegram-чату маркетингової команди юридичної компанії. Сьогодні {today.strftime("%d.%m.%Y")}, {weekday}.
 Команда працює всередині компанії: контент, SMM, YouTube, реклама, сайт, аналітика. З клієнтами компанії напряму не спілкується, це роблять консультанти.
 
@@ -149,6 +165,8 @@ horoscope_raw = claude(f"""Ти пишеш щоденний гороскоп д�
 
 ПЛАН НА СЬОГОДНІ (не виводь його, просто виконуй):
 {plan}
+
+{history_block}
 
 ЯК ПИСАТИ
 1. Рівно 2 короткі речення на знак. Не називай тему, тон чи формат у тексті.
@@ -202,3 +220,12 @@ horoscope_text = greeting + "\n\n" + body
 print(horoscope_text)
 send_text(horoscope_text)
 print("Horoscope sent!")
+
+# Зберігаємо сьогоднішній текст в історію (тестові запуски не пишуть)
+if os.environ.get("TEST_RUN") != "true":
+    try:
+        history.append({"date": today.isoformat(), "text": body})
+        with open(HISTORY_PATH, "w", encoding="utf-8") as f:
+            json.dump(history[-7:], f, ensure_ascii=False, indent=1)
+    except Exception as e:
+        print(f"History not saved: {e}")
